@@ -157,8 +157,16 @@ export async function action({ request, params }: DataFunctionArgs) {
   headers = {
     'Set-Cookie': await sessionStorage.commitSession(session),
   };
+  // A first add-to-cart that fails partway still creates the order, so read it
+  // with the session that the mutation started.
+  const orderRequest = startedSessionCookie
+    ? new Request(request.url, { headers: { Cookie: startedSessionCookie } })
+    : request;
   return json(
-    { activeOrder: activeOrder || (await getActiveOrder({ request })) },
+    {
+      activeOrder:
+        activeOrder || (await getActiveOrder({ request: orderRequest })),
+    },
     {
       headers,
     },

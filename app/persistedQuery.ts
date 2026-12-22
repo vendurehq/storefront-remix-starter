@@ -44,6 +44,10 @@ async function send(url: string, init: RequestInit) {
   return { response, body };
 }
 
+// Queries for these belong to one visitor's session or order.
+const SESSION_QUERY_FIELDS =
+  /\b(orderByCode|activeOrder|activeCustomer|eligibleShippingMethods|eligiblePaymentMethods|nextOrderStates)\b/;
+
 /**
  * A request with an auth token is never served from a shared cache, and an order code belongs in a
  * request body rather than a URL.
@@ -51,7 +55,7 @@ async function send(url: string, init: RequestInit) {
 function isCacheable(query: string, headers: HeadersInit | undefined): boolean {
   return (
     !new Headers(headers).has('authorization') &&
-    !/\borderByCode\b\s*\(/.test(query)
+    !SESSION_QUERY_FIELDS.test(query)
   );
 }
 

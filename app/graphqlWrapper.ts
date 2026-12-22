@@ -27,7 +27,9 @@ async function sendQuery<Response, Variables = {}>(options: {
   request?: Request;
   isQuery: boolean;
   rootFields: string[];
-}): Promise<GraphqlResponse<Response> & { headers: Headers }> {
+}): Promise<
+  GraphqlResponse<Response> & { headers: Headers; sentToken?: boolean }
+> {
   const headers = new Headers(options.headers);
   const req = options.request;
   headers.append('Content-Type', 'application/json');
@@ -58,7 +60,12 @@ async function sendQuery<Response, Variables = {}>(options: {
     };
   }
   if (isQuery) {
-    return fetchQuery({ url: API_URL, query, variables, headers });
+    return fetchQuery({ url: API_URL, query, variables, headers }).then(
+      (response) => ({
+        ...response,
+        sentToken: headers.has('Authorization'),
+      }),
+    );
   }
 
   return fetch(API_URL, {
@@ -108,19 +115,22 @@ function requester<R, V>(
       ? undefined
       : response.headers.get('vendure-auth-token');
     const loggedOut = !isQuery && rootFields.includes('logout');
+    // A query only gets this header when the server no longer accepts the token.
+    const expired =
+      !!response.sentToken &&
+      response.headers.get('vendure-auth-token') !== null;
     const headers: Record<string, string> = {};
-    if (token || loggedOut) {
-      // If Vendure responded with an auth token, it means a new Vendure session
-      // has started. In this case, we will store that auth token in the Remix session
-      // so that we can attach it as an Authorization header in all subsequent requests.
+    if (token || loggedOut || expired) {
       const sessionStorage = await getSessionStorage();
       const session = await sessionStorage.getSession(
         options?.request?.headers.get('Cookie'),
       );
       if (session) {
-        if (loggedOut) {
+        if (loggedOut || expired) {
           session.unset(AUTH_TOKEN_SESSION_KEY);
         } else {
+          // Vendure started a new session: its token is stored in the Remix
+          // session and sent as an Authorization header from now on.
           session.set(AUTH_TOKEN_SESSION_KEY, token);
         }
         headers['Set-Cookie'] = await sessionStorage.commitSession(session);
