@@ -1,6 +1,7 @@
 import { DocumentNode, print } from 'graphql';
 import { API_URL } from './constants';
 import { getSdk } from './generated/graphql';
+import { fetchQuery } from './persistedQuery';
 import { getSessionStorage } from './sessions';
 
 export interface QueryOptions {
@@ -21,6 +22,7 @@ async function sendQuery<Response, Variables = {}>(options: {
   variables?: Variables;
   headers?: Headers;
   request?: Request;
+  isQuery: boolean;
 }): Promise<GraphqlResponse<Response> & { headers: Headers }> {
   const headers = new Headers(options.headers);
   const req = options.request;
@@ -37,9 +39,14 @@ async function sendQuery<Response, Variables = {}>(options: {
     }
   }
 
+  const { query, variables, isQuery } = options;
+  if (isQuery) {
+    return fetchQuery({ url: API_URL, query, variables, headers });
+  }
+
   return fetch(API_URL, {
     method: 'POST',
-    body: JSON.stringify(options),
+    body: JSON.stringify({ query, variables }),
     headers,
   }).then(async (res) => ({
     ...(await res.json()),
@@ -66,6 +73,11 @@ function requester<R, V>(
   return sendQuery<R, V>({
     query: print(doc),
     variables: vars,
+    isQuery: doc.definitions.some(
+      (definition) =>
+        definition.kind === 'OperationDefinition' &&
+        definition.operation === 'query',
+    ),
     ...options,
   }).then(async (response) => {
     const token = response.headers.get('vendure-auth-token');
