@@ -44,6 +44,17 @@ async function send(url: string, init: RequestInit) {
   return { response, body };
 }
 
+/**
+ * A request with an auth token is never served from a shared cache, and an order code belongs in a
+ * request body rather than a URL.
+ */
+function isCacheable(query: string, headers: HeadersInit | undefined): boolean {
+  return (
+    !new Headers(headers).has('authorization') &&
+    !/\borderByCode\b\s*\(/.test(query)
+  );
+}
+
 export async function fetchQuery({
   url,
   query,
@@ -62,7 +73,7 @@ export async function fetchQuery({
     return { ...body, headers: response.headers };
   };
 
-  if (!persistedQueriesSupported) {
+  if (!persistedQueriesSupported || !isCacheable(query, headers)) {
     return post({ query, variables });
   }
 

@@ -34,6 +34,8 @@ export async function action({ request, params }: DataFunctionArgs) {
     errorCode: ErrorCode.NoActiveOrderError,
     message: '',
   };
+  // The cookie of a session that a mutation in this action has started.
+  let startedSessionCookie: string | null = null;
   switch (formAction) {
     case 'setCheckoutShipping':
       if (shippingFormDataIsValid(body)) {
@@ -133,6 +135,7 @@ export async function action({ request, params }: DataFunctionArgs) {
       const result = await addItemToOrder(variantId, quantity, {
         request,
       });
+      startedSessionCookie = result._headers.get('Set-Cookie');
       if (result.addItemToOrder.__typename === 'Order') {
         activeOrder = result.addItemToOrder;
       } else {
@@ -148,7 +151,7 @@ export async function action({ request, params }: DataFunctionArgs) {
   let headers: ResponseInit['headers'] = {};
   const sessionStorage = await getSessionStorage();
   const session = await sessionStorage.getSession(
-    request?.headers.get('Cookie'),
+    startedSessionCookie ?? request?.headers.get('Cookie'),
   );
   session.flash('activeOrderError', error);
   headers = {

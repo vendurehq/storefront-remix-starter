@@ -1,4 +1,4 @@
-import { DocumentNode, print } from 'graphql';
+import { DocumentNode, Kind, print } from 'graphql';
 import { API_URL } from './constants';
 import { getSdk } from './generated/graphql';
 import { fetchQuery } from './persistedQuery';
@@ -17,12 +17,16 @@ export type WithHeaders<T> = T & { _headers: Headers };
 
 const AUTH_TOKEN_SESSION_KEY = 'authToken';
 
+// Vendure creates a session in order to answer these, and they are empty without one.
+const SESSION_FIELDS = ['activeOrder', 'activeCustomer'];
+
 async function sendQuery<Response, Variables = {}>(options: {
   query: string;
   variables?: Variables;
   headers?: Headers;
   request?: Request;
   isQuery: boolean;
+  rootFields: string[];
 }): Promise<GraphqlResponse<Response> & { headers: Headers }> {
   const headers = new Headers(options.headers);
   const req = options.request;
@@ -39,7 +43,20 @@ async function sendQuery<Response, Variables = {}>(options: {
     }
   }
 
-  const { query, variables, isQuery } = options;
+  const { query, variables, isQuery, rootFields } = options;
+  if (
+    isQuery &&
+    !headers.has('Authorization') &&
+    rootFields.every((field) => SESSION_FIELDS.includes(field))
+  ) {
+    // An anonymous visitor stays anonymous: asking would hand out a session token.
+    const data = Object.fromEntries(rootFields.map((field) => [field, null]));
+    return {
+      data: data as Response,
+      errors: undefined as any,
+      headers: new Headers(),
+    };
+  }
   if (isQuery) {
     return fetchQuery({ url: API_URL, query, variables, headers });
   }
@@ -70,19 +87,29 @@ function requester<R, V>(
   vars?: V,
   options?: { headers?: Headers; request?: Request },
 ): Promise<R & { _headers: Headers }> {
+  const operations = doc.definitions.flatMap((definition) =>
+    definition.kind === Kind.OPERATION_DEFINITION ? [definition] : [],
+  );
+  const isQuery = operations.some(({ operation }) => operation === 'query');
+  const rootFields = operations.flatMap(({ selectionSet }) =>
+    selectionSet.selections.flatMap((selection) =>
+      selection.kind === Kind.FIELD ? [selection.name.value] : [],
+    ),
+  );
   return sendQuery<R, V>({
     query: print(doc),
     variables: vars,
-    isQuery: doc.definitions.some(
-      (definition) =>
-        definition.kind === 'OperationDefinition' &&
-        definition.operation === 'query',
-    ),
+    isQuery,
+    rootFields,
     ...options,
   }).then(async (response) => {
-    const token = response.headers.get('vendure-auth-token');
+    // Only a mutation starts a session worth keeping.
+    const token = isQuery
+      ? undefined
+      : response.headers.get('vendure-auth-token');
+    const loggedOut = !isQuery && rootFields.includes('logout');
     const headers: Record<string, string> = {};
-    if (token) {
+    if (token || loggedOut) {
       // If Vendure responded with an auth token, it means a new Vendure session
       // has started. In this case, we will store that auth token in the Remix session
       // so that we can attach it as an Authorization header in all subsequent requests.
@@ -91,7 +118,11 @@ function requester<R, V>(
         options?.request?.headers.get('Cookie'),
       );
       if (session) {
-        session.set(AUTH_TOKEN_SESSION_KEY, token);
+        if (loggedOut) {
+          session.unset(AUTH_TOKEN_SESSION_KEY);
+        } else {
+          session.set(AUTH_TOKEN_SESSION_KEY, token);
+        }
         headers['Set-Cookie'] = await sessionStorage.commitSession(session);
       }
     }
