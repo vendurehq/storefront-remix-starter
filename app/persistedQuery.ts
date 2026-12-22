@@ -1,3 +1,5 @@
+import { safeRequireNodeDependency } from './utils/platform-adapter';
+
 /**
  * Sends queries as GET requests carrying only the SHA-256 of the document (automatic persisted
  * queries), so that HTTP caches can store the responses. A full document is only ever sent as POST.
@@ -13,8 +15,17 @@ interface PersistedQueryRequest {
 // Set once a server reports that it has persisted queries disabled.
 let persistedQueriesSupported = true;
 
+// Node 18 has no global Web Crypto. Cloudflare does, so it never loads the Node module.
+async function subtleCrypto(): Promise<SubtleCrypto> {
+  return (
+    globalThis.crypto?.subtle ??
+    (await safeRequireNodeDependency('node:crypto')).webcrypto.subtle
+  );
+}
+
 async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
+  const subtle = await subtleCrypto();
+  const digest = await subtle.digest(
     'SHA-256',
     new TextEncoder().encode(text),
   );
@@ -54,8 +65,7 @@ export async function fetchQuery({
     return { ...body, headers: response.headers };
   };
 
-  // Web Crypto is missing from some older runtimes.
-  if (!persistedQueriesSupported || !globalThis.crypto?.subtle) {
+  if (!persistedQueriesSupported) {
     return post({ query, variables });
   }
 
@@ -86,8 +96,11 @@ export async function fetchQuery({
   // Something between here and the server refuses the GET, for example a URL length limit.
   const refused =
     !response.ok && response.status < 500 && response.status !== 429;
-  if (refused || !body) {
+  if (refused || (response.ok && !body)) {
     return post({ query, variables });
+  }
+  if (!body) {
+    throw new Error(`Shop API request failed: ${response.status}`);
   }
   return { ...body, headers: response.headers };
 }
